@@ -103,5 +103,13 @@ check "SessionEnd other: rekord zostaje" yes "$([ -f "$records/abc" ] && echo ye
 event SessionEnd abc prompt_input_exit
 check "SessionEnd prompt_input_exit: rekord usuniety" no "$([ -f "$records/abc" ] && echo yes || echo no)"
 
+reset
+grep '^set -g @resurrect-hook-post-' "$(dirname "$script")/../../.tmux.conf" | tr -d '\r' >"$TMUX_TMPDIR/hooks.conf"
+tmux source-file "$TMUX_TMPDIR/hooks.conf"
+for hook in post-save-all post-restore-all; do # resurrect robi eval "$hook $args" na wartosci z show-option
+  eval "set -- $(tmux show-option -gqv "@resurrect-hook-$hook")"
+  check "hook $hook: polecenie po eval" "$HOME/.local/bin/claude-tmux" "$1"
+done
+
 echo "zaliczone: $passed, niezaliczone: $failed"
 [ "$failed" -eq 0 ]
