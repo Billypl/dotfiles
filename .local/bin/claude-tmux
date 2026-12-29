@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# claude-tmux track    - wywoływane przez hooki Claude Code
+# claude-tmux restore  - otwiera zapisane sesje w tmuksie
+# claude-tmux list     - pokazuje zapisane sesje
+dir="$HOME/.claude/tmux-sessions"
+mkdir -p "$dir"
+
+# tytuł sesji: nadany przez /rename, a jak go nie ma, to automatyczny
+title() {
+  local t
+  t=$(grep '^{"type":"custom-title"' "$1" 2>/dev/null | tail -n 1 | jq -r '.customTitle // empty' 2>/dev/null)
+  [ -n "$t" ] || t=$(grep '^{"type":"ai-title"' "$1" 2>/dev/null | tail -n 1 | jq -r '.aiTitle // empty' 2>/dev/null)
+  echo "${t:-(bez tytułu)}"
+}
+
+case "$1" in
+track)
+  in=$(cat)
+  id=$(jq -r .session_id <<<"$in")
+  if [ "$(jq -r .hook_event_name <<<"$in")" = SessionEnd ]; then
+    # "other" = ubity tmux / reboot: taką sesję zostawiamy do wznowienia
+    [ "$(jq -r .reason <<<"$in")" = other ] || rm -f "$dir/$id"
+  elif [ -n "$TMUX_PANE" ] && [ "${CLAUDE_CODE_ENTRYPOINT:-cli}" = cli ]; then
+    { jq -r '.cwd, .transcript_path' <<<"$in"
+      tmux display-message -p -t "$TMUX_PANE" '#{session_name}'
+      tmux display-message -p -t "$TMUX_PANE" '#{pid}-#{start_time}#{pane_id}'
+    } >"$dir/$id"
+  fi
+  exit 0 ;;
+restore|list)
+  live=$(tmux list-panes -a -F '#{pid}-#{start_time}#{pane_id}' 2>/dev/null)
+  for f in "$dir"/*; do
+    [ -f "$f" ] || continue
+    id=${f##*/}
+    { read -r cwd; read -r transcript; read -r sess; read -r pane; } <"$f"
+    if [ "$1" = list ]; then echo "$id  [$sess]  $cwd  $(title "$transcript")"; continue; fi
+    grep -qxF -- "$pane" <<<"$live" && continue            # nadal otwarta
+    [ -d "$cwd" ] && [ -f "$transcript" ] || { rm -f "$f"; continue; }  # pusta/usunięta
+    name=$(basename "$cwd")
+    if tmux has-session -t "=$sess" 2>/dev/null; then
+      p=$(tmux new-window -d -P -F '#{pane_id}' -t "=$sess:" -c "$cwd" -n "$name")
+    else
+      p=$(tmux new-session -d -P -F '#{pane_id}' -s "$sess" -c "$cwd" -n "$name")
+    fi
+    tmux send-keys -t "$p" "claude --resume $id" Enter
+    echo "wznawiam: [$sess] $cwd"
+  done ;;
+*) echo "użycie: claude-tmux restore|list" >&2; exit 1 ;;
+esac
