@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # claude-tmux track    - wywoływane przez hooki Claude Code
-# claude-tmux restore  - otwiera zapisane sesje w tmuksie
+# claude-tmux save     - odświeża pozycje paneli (hook post-save-all tmux-resurrect)
+# claude-tmux restore  - wznawia sesje w panelach odtworzonych przez resurrect,
+#                        a gdy to niemożliwe, w nowych oknach (hook post-restore-all)
 # claude-tmux list     - pokazuje zapisane sesje
 dir="$HOME/.claude/tmux-sessions"
 mkdir -p "$dir"
@@ -24,18 +26,44 @@ track)
     { jq -r '.cwd, .transcript_path' <<<"$in"
       tmux display-message -p -t "$TMUX_PANE" '#{session_name}'
       tmux display-message -p -t "$TMUX_PANE" '#{pid}-#{start_time}#{pane_id}'
+      tmux display-message -p -t "$TMUX_PANE" '#{session_name}:#{window_index}.#{pane_index}'
     } >"$dir/$id"
   fi
   exit 0 ;;
-restore|list)
+restore|list|save)
   live=$(tmux list-panes -a -F '#{pid}-#{start_time}#{pane_id}' 2>/dev/null)
+  used=
   for f in "$dir"/*; do
     [ -f "$f" ] || continue
     id=${f##*/}
-    { read -r cwd; read -r transcript; read -r sess; read -r pane; } <"$f"
+    { read -r cwd; read -r transcript; read -r sess; read -r pane; read -r position; } <"$f"
     if [ "$1" = list ]; then echo "$id  [$sess]  $cwd  $(title "$transcript")"; continue; fi
-    grep -qxF -- "$pane" <<<"$live" && continue            # nadal otwarta
+    if grep -qxF -- "$pane" <<<"$live"; then               # nadal otwarta
+      if [ "$1" = save ]; then                             # pozycja = to, co zapisał resurrect
+        pane_id="%${pane##*%}"
+        { echo "$cwd"; echo "$transcript"
+          tmux display-message -p -t "$pane_id" '#{session_name}'
+          echo "$pane"
+          tmux display-message -p -t "$pane_id" '#{session_name}:#{window_index}.#{pane_index}'
+        } >"$f.tmp" && mv "$f.tmp" "$f"
+      fi
+      continue
+    fi
+    [ "$1" = save ] && continue
     [ -d "$cwd" ] && [ -f "$transcript" ] || { rm -f "$f"; continue; }  # pusta/usunięta
+    # panel odtworzony przez resurrect (pusta powłoka, jeszcze nie użyty): wznów w nim
+    if [ -n "$position" ] && ! grep -qxF -- "$position" <<<"$used"; then
+      # dokładne dopasowanie, bo tmux niepoprawny cel cicho zamienia na bieżący panel
+      read -r target command < <(tmux list-panes -a -F "#{session_name}:#{window_index}.#{pane_index}"$'\t'"#{pane_id} #{pane_current_command}" |
+        awk -F'\t' -v position="$position" '$1 == position {print $2}')
+      case $command in
+      zsh|bash|sh|fish)
+        used+="$position"$'\n'
+        tmux send-keys -t "$target" "claude --resume $id" Enter
+        echo "wznawiam w panelu: [$position] $cwd"
+        continue ;;
+      esac
+    fi
     name=$(basename "$cwd")
     if tmux has-session -t "=$sess" 2>/dev/null; then
       p=$(tmux new-window -d -P -F '#{pane_id}' -t "=$sess:" -c "$cwd" -n "$name")
@@ -44,6 +72,6 @@ restore|list)
     fi
     tmux send-keys -t "$p" "claude --resume $id" Enter
     echo "wznawiam: [$sess] $cwd"
-  done ;;
-*) echo "użycie: claude-tmux restore|list" >&2; exit 1 ;;
+  done; exit 0 ;;
+*) echo "użycie: claude-tmux track|save|restore|list" >&2; exit 1 ;;
 esac
