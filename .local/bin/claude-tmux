@@ -27,25 +27,25 @@ track)
       tmux display-message -p -t "$TMUX_PANE" '#{session_name}'
       tmux display-message -p -t "$TMUX_PANE" '#{pid}-#{start_time}#{pane_id}'
       tmux display-message -p -t "$TMUX_PANE" '#{session_name}:#{window_index}.#{pane_index}'
-    } >"$dir/$id"
+    } >"$dir/$id.tmp" && mv "$dir/$id.tmp" "$dir/$id"   # atomowo, bez pustego rekordu
   fi
   exit 0 ;;
 restore|list|save)
   live=$(tmux list-panes -a -F '#{pid}-#{start_time}#{pane_id}' 2>/dev/null)
   used=
   for f in "$dir"/*; do
-    [ -f "$f" ] || continue
+    [ -f "$f" ] && [ "${f%.tmp}" = "$f" ] || continue
     id=${f##*/}
     { read -r cwd; read -r transcript; read -r sess; read -r pane; read -r position; } <"$f"
     if [ "$1" = list ]; then echo "$id  [$sess]  $cwd  $(title "$transcript")"; continue; fi
     if grep -qxF -- "$pane" <<<"$live"; then               # nadal otwarta
       if [ "$1" = save ]; then                             # pozycja = to, co zapisał resurrect
         pane_id="%${pane##*%}"
-        { echo "$cwd"; echo "$transcript"
-          tmux display-message -p -t "$pane_id" '#{session_name}'
-          echo "$pane"
-          tmux display-message -p -t "$pane_id" '#{session_name}:#{window_index}.#{pane_index}'
-        } >"$f.tmp" && mv "$f.tmp" "$f"
+        now_sess=$(tmux display-message -p -t "$pane_id" '#{session_name}' 2>/dev/null)
+        now_position=$(tmux display-message -p -t "$pane_id" '#{session_name}:#{window_index}.#{pane_index}' 2>/dev/null)
+        if [ -n "$now_sess" ] && [ -n "$now_position" ]; then   # panel mógł zniknąć w międzyczasie
+          printf '%s\n' "$cwd" "$transcript" "$now_sess" "$pane" "$now_position" >"$f.tmp" && mv "$f.tmp" "$f"
+        fi
       fi
       continue
     fi

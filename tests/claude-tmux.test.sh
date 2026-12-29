@@ -85,10 +85,16 @@ check "dwa rekordy, jedna pozycja: drugi w nowym oknie" 3 "$(windows)"
 
 reset
 mkdir -p "$records"
-mkdir -p "$records"
 printf '%s\n' "$work" "$work/t.jsonl" main "9-9%99" >"$records/old"
 "$script" restore >/dev/null
 check "stary rekord (4 linie): nowe okno" 3 "$(windows)"
+
+reset
+mkdir -p "$records"
+printf '%s\n' "$work" "$work/t.jsonl" main "9-9%99" main:2.0 >"$records/abc.tmp"
+"$script" restore >/dev/null
+check "plik .tmp: nie wznawiany" 0 "$(sent | grep -c abc)"
+check "plik .tmp: nie listowany" 0 "$("$script" list | grep -c abc)"
 
 reset
 event SessionStart abc "" "$(pane_id main:2.0)"
